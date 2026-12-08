@@ -297,6 +297,197 @@ CREATE TABLE IF NOT EXISTS adjustments (
     result TEXT
 );
 
+-- ============================================================
+-- 多仓退件组织 MULTI_WAREHOUSE_RETURN_V1
+-- 一个订单的退回件分属多个责任仓：组织单(MWR) + 获准件(责任仓) +
+-- 真实包裹(多对多装包关系) + 承运段(外包首程/集中点内转/获准改运) +
+-- 拆包记录(本次取出/剩余/未见/额外物) + 保管与物流核查 + 跨段事件。
+-- 商业验收/退款/换货预留仍走 rmas/rma_items/domain 主任务，MW 只把
+-- 「对应商品的合法实物事件」桥接给主任务；运输签收与质量验收始终可分。
+-- ============================================================
+CREATE TABLE IF NOT EXISTS mw_nodes (
+    id TEXT PRIMARY KEY,                          -- MW-CP | MW-WHA | MW-WHB
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,                           -- CONSOLIDATION | WAREHOUSE
+    operator_user_id TEXT,                        -- 该节点默认经办账号
+    city TEXT,
+    address TEXT,
+    tariff_first_fee_fen INTEGER NOT NULL DEFAULT 800,       -- 首程：每包 8 元
+    tariff_first_days INTEGER NOT NULL DEFAULT 2,            -- 首程：2 日
+    tariff_transfer_fee_per_piece_fen INTEGER NOT NULL DEFAULT 300, -- 内转/改运：每件 3 元
+    tariff_transfer_days INTEGER NOT NULL DEFAULT 2,         -- 内转：2 日
+    run_id TEXT DEFAULT 'mw-seed'
+);
+
+CREATE TABLE IF NOT EXISTS mw_orgs (
+    id TEXT PRIMARY KEY,                          -- MWR-...
+    run_id TEXT,
+    customer_id TEXT NOT NULL,
+    order_id TEXT NOT NULL,
+    protocol TEXT NOT NULL DEFAULT 'MULTI_WAREHOUSE_RETURN_V1',
+    route_mode TEXT NOT NULL,                     -- CONSOLIDATED(合包经集中点) | DIRECT(按责任仓直寄)
+    status TEXT NOT NULL DEFAULT 'DRAFT',         -- DRAFT|GUIDE_READY|IN_PROGRESS|PARTIAL_DONE|COMPLETED
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mw_org_items (
+    id TEXT PRIMARY KEY,                          -- MWI-... 获准退回件（身份粒度=order_units 实物件）
+    org_id TEXT NOT NULL,
+    run_id TEXT,
+    unit_id TEXT NOT NULL,                        -- order_units.id，贯穿装包/拆包/内转/验收的原件身份
+    order_line_id TEXT NOT NULL,
+    sku_key TEXT NOT NULL,
+    unit_no TEXT NOT NULL,
+    unit_price_fen INTEGER NOT NULL,
+    warehouse_id TEXT NOT NULL,                   -- 责任仓 mw_nodes.id（直接录入原订单行/获准件）
+    resolution TEXT NOT NULL,                     -- RETURN_REFUND | EXCHANGE（走主任务对应协议）
+    rma_id TEXT,                                  -- 按 责任仓+SKU+处理方式 分组创建的主任务售后单
+    rma_item_id TEXT,
+    custody TEXT NOT NULL DEFAULT 'CUSTOMER',
+    -- CUSTOMER|PACKED|IN_FIRST_LEG|AT_CP|SHORT_MISSING|IN_TRANSFER|AT_WRONG_RECEIVED
+    -- HELD_WRONG|REROUTING|AT_RESPONSIBLE_WH|INSPECTED|TERMINAL
+    pack_package_id TEXT,
+    received_at TEXT,
+    inspect_status TEXT NOT NULL DEFAULT 'PENDING',
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mw_packages (
+    id TEXT PRIMARY KEY,                          -- PKG-...
+    org_id TEXT NOT NULL,
+    run_id TEXT,
+    role TEXT NOT NULL,                           -- CUSTOMER_OUTER|DIRECT_OUTER|TRANSFER_INNER|REROUTE
+    label TEXT,
+    from_node_id TEXT,                            -- NULL 表示顾客寄出
+    to_node_id TEXT NOT NULL,                     -- 目的节点（集中点或某责任仓）
+    status TEXT NOT NULL DEFAULT 'CREATED',        -- CREATED|PACKED|SEALED|HANDED_OVER|RECEIVED|UNPACKED|CANCELLED
+    tracking_no TEXT UNIQUE,
+    fee_fen INTEGER NOT NULL DEFAULT 0,           -- 该包已发生承运段费用快照
+    created_at TEXT NOT NULL,
+    sealed_at TEXT,
+    handed_at TEXT,
+    received_at TEXT,
+    unpacked_at TEXT,
+    actor_id TEXT,
+    note TEXT
+);
+
+-- 包裹↔商品是多对多的实际装包关系；同一原件同一时刻只允许一条 ACTIVE 关系，
+-- 拆包取出后关系置 REMOVED（历史保留），改运时可与新包裹建立新关系。
+CREATE TABLE IF NOT EXISTS mw_package_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    org_item_id TEXT NOT NULL,
+    unit_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'ACTIVE',          -- ACTIVE | REMOVED
+    source TEXT NOT NULL DEFAULT 'PACK_ACTION',
+    created_at TEXT NOT NULL,
+    removed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mw_pkgitem_active
+    ON mw_package_items(org_item_id) WHERE state='ACTIVE';
+
+CREATE TABLE IF NOT EXISTS mw_unpacks (
+    id TEXT PRIMARY KEY,                          -- UPK-...
+    package_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,                        -- 拆包地点节点
+    actor_id TEXT,
+    ts TEXT NOT NULL,
+    taken_item_ids TEXT NOT NULL DEFAULT '[]',    -- 本次真正取出的件（MWI id JSON）
+    remaining_item_ids TEXT NOT NULL DEFAULT '[]',-- 拆后仍在包内的剩余件
+    missing_item_ids TEXT NOT NULL DEFAULT '[]',  -- 有装包关系但本次未见的件（短少）
+    extra_items TEXT NOT NULL DEFAULT '[]',       -- 未申报额外物 [{desc,sku_hint?}]
+    note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mw_segments (
+    id TEXT PRIMARY KEY,                          -- SEG-...
+    org_id TEXT NOT NULL,
+    package_id TEXT NOT NULL,
+    run_id TEXT,
+    seq INTEGER NOT NULL,
+    seg_type TEXT NOT NULL,                      -- FIRST_LEG|INTERNAL_TRANSFER|REROUTE
+    from_node_id TEXT,                            -- NULL=顾客
+    to_node_id TEXT NOT NULL,
+    carrier TEXT NOT NULL DEFAULT '本地承运模拟（多仓退件·无真实快递）',
+    tracking_no TEXT UNIQUE,
+    fee_fen INTEGER NOT NULL DEFAULT 0,
+    fee_basis TEXT,                               -- PER_PACKAGE | PER_PIECE
+    item_count INTEGER NOT NULL DEFAULT 1,
+    transit_days INTEGER NOT NULL DEFAULT 2,
+    status TEXT NOT NULL DEFAULT 'CREATED',       -- CREATED|HANDED_OVER|RECEIVED|CANCELLED|LOST
+    receipt_state TEXT NOT NULL DEFAULT 'NONE',   -- NONE|UNKNOWN|SIGNED
+    handed_at TEXT,
+    arrived_at TEXT,
+    actor_id TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+
+-- 本地承运回执模拟网关：可制造「承运侧已签收但回执丢失」，与支付网关同构
+CREATE TABLE IF NOT EXISTS mw_carrier_receipts (
+    tracking_no TEXT PRIMARY KEY,
+    carrier_state TEXT NOT NULL,                  -- HANDED|IN_TRANSIT|SIGNED
+    mode TEXT NOT NULL DEFAULT 'OK',              -- OK|LOST
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mw_holds (
+    id TEXT PRIMARY KEY,                          -- MWH-...
+    org_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,                        -- 保管/占用节点
+    hold_kind TEXT NOT NULL,                      -- EXTRA_UNDECLARED|MISROUTED
+    org_item_id TEXT,                             -- 错寄时指向真实原件；额外未申报物为 NULL
+    reroute_package_id TEXT,                      -- 错寄获准改运时对应的 REROUTE 包裹
+    item_desc TEXT,
+    source_package_id TEXT,
+    status TEXT NOT NULL DEFAULT 'HELD',          -- HELD|REROUTED|RELEASED|RESOLVED
+    note TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolver_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mw_investigations (
+    id TEXT PRIMARY KEY,                          -- INV-... 物流核查单
+    org_id TEXT NOT NULL,
+    segment_id TEXT,
+    package_id TEXT,
+    scope_item_ids TEXT NOT NULL DEFAULT '[]',    -- 核查范围仅限该段/包实际所含件
+    reason TEXT NOT NULL,                         -- OUTER_SHORT|INNER_LOST|RECEIPT_UNKNOWN|PACK_CONFLICT
+    status TEXT NOT NULL DEFAULT 'OPEN',          -- OPEN|INVESTIGATING|RESOLVED_FOUND|RESOLVED_CLOSED
+    note TEXT,
+    findings TEXT,
+    actor_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mw_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    actor_id TEXT,
+    role TEXT,
+    action TEXT NOT NULL,
+    detail TEXT,
+    run_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_mw_events_org ON mw_events(org_id);
+CREATE INDEX IF NOT EXISTS idx_mw_items_org ON mw_org_items(org_id);
+CREATE INDEX IF NOT EXISTS idx_mw_pkgs_org ON mw_packages(org_id);
+CREATE INDEX IF NOT EXISTS idx_mw_seg_org ON mw_segments(org_id);
+CREATE INDEX IF NOT EXISTS idx_mw_holds_org ON mw_holds(org_id);
+
 CREATE TABLE IF NOT EXISTS drill_runs (
     id TEXT PRIMARY KEY,
     scenario_key TEXT NOT NULL,
@@ -342,15 +533,30 @@ def txn(conn: sqlite3.Connection | None = None) -> Iterator[sqlite3.Connection]:
             c.close()
 
 
+def _migrate(c: sqlite3.Connection) -> None:
+    """对既有库做增量列迁移（CREATE TABLE IF NOT EXISTS 不会给老表补列）。"""
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(order_lines)").fetchall()}
+    if "responsible_warehouse_id" not in cols:
+        c.execute("ALTER TABLE order_lines ADD COLUMN responsible_warehouse_id TEXT")
+    mw_hold_cols = {r["name"] for r in c.execute("PRAGMA table_info(mw_holds)").fetchall()}
+    if mw_hold_cols and "reroute_package_id" not in mw_hold_cols:
+        c.execute("ALTER TABLE mw_holds ADD COLUMN reroute_package_id TEXT")
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     c = connect()
     try:
         c.executescript(SCHEMA)
+        _migrate(c)
         c.commit()
         if c.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 0:
             seed(c)
             c.commit()
+        # 多仓退件主数据（节点/新账号/双仓演示订单）幂等补齐，老库启动也能获得
+        from . import mw
+        mw.ensure_seed(c)
+        c.commit()
     finally:
         c.close()
 
@@ -367,7 +573,10 @@ def reset_database() -> None:
             c.execute(f"DROP TABLE IF EXISTS {t}")
         c.commit()
         c.executescript(SCHEMA)
+        _migrate(c)
         seed(c)
+        from . import mw
+        mw.ensure_seed(c)
         c.commit()
     finally:
         c.close()

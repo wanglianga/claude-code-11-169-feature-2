@@ -1201,6 +1201,13 @@ def reconcile() -> dict[str, Any]:
             "NOT EXISTS (SELECT 1 FROM orders o WHERE o.id=w.ref_id AND o.status='WAIT_STOCK')").fetchall()
         add("销售等待队列对应 WAIT_STOCK 订单", len(bad_sale) == 0, db.rows_to_dicts(bad_sale))
 
+        # 8. 多仓退件组织层不变量（身份贯穿/装包唯一/费用口径/核查范围/错寄改运无副本）
+        try:
+            from . import mw
+            checks.extend(mw.reconcile_checks(conn))
+        except Exception as exc:  # 多仓表尚未建立等环境问题不应拖垮主对账
+            add("多仓对账模块可用", False, f"{type(exc).__name__}: {exc}")
+
     ok_all = all(c["ok"] for c in checks)
     return {"ok": ok_all, "checks": checks,
             "summary": {"total": len(checks), "passed": sum(1 for c in checks if c["ok"]), "failed": sum(1 for c in checks if not c["ok"])}}

@@ -238,3 +238,25 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .mini-link:hover { text-decoration: underline; }
 .section-title { font-size: 14px; font-weight: 700; margin: 4px 0 10px; display: flex; align-items: center; gap: 8px; }
 .flow-note { font-size: 12.5px; color: var(--ink-2); background: #f7f9fd; border-left: 3px solid var(--brand); padding: 8px 12px; border-radius: 0 8px 8px 0; margin: 8px 0; }
+
+/* ---------------- 多仓退件 */
+.mw-route-flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin-bottom: 12px; }
+.mw-node { display: inline-block; padding: 5px 12px; border-radius: 999px; font-weight: 650; font-size: 12.5px; border: 1px solid; }
+.mw-node-customer { background: var(--gray-soft); border-color: var(--line); color: var(--ink); }
+.mw-node-cp { background: var(--violet-soft); border-color: #d9c2f7; color: var(--violet); }
+.mw-node-wh { background: var(--cyan-soft); border-color: #a5e8e8; color: var(--cyan); }
+.mw-split { color: var(--ink-3); }
+.mw-steps { margin: 0; padding-left: 20px; font-size: 13px; color: var(--ink-2); }
+.mw-steps li { margin-bottom: 7px; }
+.mw-quote { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fafbfe; }
+.mw-big-num { font-size: 30px; font-weight: 800; color: var(--brand); line-height: 1.1; }
+.mw-wh-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: #fcfdff; }
+.mw-pkg-list { display: flex; flex-direction: column; gap: 14px; }
+.mw-pkg { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fcfdff; }
+.mw-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mw-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 3px 10px; font-size: 12px; font-weight: 600; border: 1px solid; }
+.mw-chip em { font-style: normal; font-size: 11px; font-weight: 500; opacity: .8; }
+.mw-chip-active { background: var(--brand-soft); border-color: #c6d4fb; color: var(--brand-dark); }
+.mw-chip-history { background: var(--gray-soft); border-color: var(--line); color: var(--gray); }
+.mw-seg-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #f7f9fd; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+.mw-unpack { margin-top: 10px; border-left: 3px solid var(--amber); background: #fffdf5; border-radius: 0 8px 8px 0; padding: 8px 12px; }

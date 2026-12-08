@@ -50,13 +50,13 @@ export function Card({ title, extra, children, className = '' }: {
   )
 }
 
-export function Button({ children, onClick, variant = 'default', size, disabled, type = 'button', title }: {
+export function Button({ children, onClick, variant = 'default', size, disabled, type = 'button', title, className = '' }: {
   children: React.ReactNode; onClick?: () => void; variant?: 'default' | 'primary' | 'danger' | 'ghost' | 'success' | 'warn'
-  ; size?: 'sm'; disabled?: boolean; type?: 'button' | 'submit'; title?: string
+  ; size?: 'sm'; disabled?: boolean; type?: 'button' | 'submit'; title?: string; className?: string
 }) {
   return (
     <button type={type} title={title} disabled={disabled}
-      className={`btn btn-${variant}${size === 'sm' ? ' btn-sm' : ''}`} onClick={onClick}>
+      className={`btn btn-${variant}${size === 'sm' ? ' btn-sm' : ''}${className ? ` ${className}` : ''}`} onClick={onClick}>
       {children}
     </button>
   )

@@ -12,10 +12,16 @@ import Finance from './pages/Finance'
 import Dispatch from './pages/Dispatch'
 import Drill from './pages/Drill'
 import Pending from './pages/Pending'
+import MwHub from './pages/mw/MwHub'
+import MwGuide from './pages/mw/MwGuide'
+import MwNew from './pages/mw/MwNew'
+import MwDetail from './pages/mw/MwDetail'
 
 const NAV = [
   { to: '/shop', label: '商城/订单', roles: ['customer', 'admin'] },
   { to: '/apply', label: '申请售后', roles: ['customer', 'admin'] },
+  { to: '/mw', label: '多仓退件', roles: 'all' as const },
+  { to: '/mw/guide', label: '退包指引', roles: 'all' as const },
   { to: '/commitment', label: '承诺说明', roles: 'all' as const },
   { to: '/my-rmas', label: '我的售后', roles: ['customer'] },
   { to: '/cs', label: '客服处理', roles: ['cs', 'admin'] },
@@ -49,7 +55,7 @@ function Shell() {
         <div className="top-user">
           <div className="who">
             {user.name}
-            <small>{user.role === 'customer' ? '顾客' : { cs: '客服', warehouse: '仓管', finance: '财务', dispatch: '补发岗', admin: '管理员' }[user.role] || user.role} · {user.username}</small>
+            <small>{user.role === 'customer' ? '顾客' : { cs: '客服', warehouse: '仓管', finance: '财务', dispatch: '补发岗', consolidation: '集中点', admin: '管理员' }[user.role] || user.role} · {user.username}</small>
           </div>
           <div className="avatar">{user.name.slice(0, 1)}</div>
           <button className="btn-logout" onClick={() => { logout(); nav('/login') }}>退出</button>
@@ -68,6 +74,10 @@ function Shell() {
           <Route path="/dispatch" element={<Dispatch />} />
           <Route path="/pending" element={<Pending />} />
           <Route path="/drill" element={<Drill />} />
+          <Route path="/mw" element={<MwHub />} />
+          <Route path="/mw/guide" element={<MwGuide />} />
+          <Route path="/mw/new" element={<MwNew />} />
+          <Route path="/mw/:id" element={<MwDetail />} />
           <Route path="*" element={<Navigate to={homePathForRole(user.role)} replace />} />
         </Routes>
       </main>

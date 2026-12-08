@@ -51,6 +51,11 @@ class Script:
 
 def purge_tag(tag: str) -> None:
     """重跑同一剧本前清理该 tag 的全部演算数据（确定性 ID + run_id 标记）。"""
+    from . import mw
+    try:
+        mw.purge_tag(tag)
+    except Exception:
+        pass
     with db.txn() as conn:
         for table in ["rma_events", "rma_items", "review_cases", "shipments", "reservations",
                       "refunds", "money_ledger", "waitlist", "adjustments", "stock_ledger",
@@ -849,3 +854,12 @@ def list_runs(limit: int = 20) -> list[dict[str, Any]]:
     with db.txn() as conn:
         rows = conn.execute("SELECT id,scenario_key,started_at,finished_at,ok,summary FROM drill_runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return db.rows_to_dicts(rows)
+
+
+# 多仓退件组织剧本（MULTI_WAREHOUSE_RETURN_V1）注册进同一套演练运行/断言/落库机制
+from . import mw_scenarios as _mw_scenarios  # noqa: E402
+
+for _mw_key in _mw_scenarios.MW_KEYS:
+    SCENARIO_KEYS.append(_mw_key)
+    RUNNERS[_mw_key] = _mw_scenarios.MW_RUNNERS[_mw_key]
+    META[_mw_key] = _mw_scenarios.MW_META[_mw_key]
